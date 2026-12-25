@@ -17,20 +17,20 @@ import { GLTFLoader } from './vendor/three/GLTFLoader.js';
     renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: true,
-      antialias: true,
-      powerPreference: 'high-performance'
+      antialias: !(navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4),
+      powerPreference: 'low-power'
     });
   } catch (error) {
     showError('تعذر تشغيل المشهد ثلاثي الأبعاد في هذا المتصفح');
     return;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.2;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = !(navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  renderer.shadowMap.type = THREE.BasicShadowMap;
   renderer.setClearColor(0x000000, 0);
 
   const scene = new THREE.Scene();
@@ -342,8 +342,11 @@ import { GLTFLoader } from './vendor/three/GLTFLoader.js';
   document.head.appendChild(style);
 
   // Animation loop
+  let frameId = 0;
+  let visible = true;
   function animate() {
-    requestAnimationFrame(animate);
+    if (!visible || document.hidden) { frameId = 0; return; }
+    frameId = requestAnimationFrame(animate);
 
     if (!reduceMotion) {
       currentRotationY = lerp(currentRotationY, targetRotationY, 0.1);
@@ -353,12 +356,18 @@ import { GLTFLoader } from './vendor/three/GLTFLoader.js';
     renderer.render(scene, camera);
   }
 
+  const visibilityObserver = 'IntersectionObserver' in window ? new IntersectionObserver(function(entries) {
+    visible = entries[0].isIntersecting;
+    if (!visible && frameId) { cancelAnimationFrame(frameId); frameId = 0; }
+    if (visible && !frameId) animate();
+  }, { rootMargin: '120px' }) : null;
+  if (visibilityObserver) visibilityObserver.observe(wrap);
   animate();
 
   // Resize handler
   function onResize() {
     const rect = wrap.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.6);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.15);
     canvas.width = rect.width * dpr;
     canvas.height = rect.height * dpr;
     renderer.setSize(rect.width, rect.height, false);

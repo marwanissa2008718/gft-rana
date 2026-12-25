@@ -365,6 +365,12 @@
     @media (min-width: 900px) and (min-height: 600px) {
       .g-img { translate: calc(var(--gx, 0) * -9px) calc(var(--gy, 0) * -7px); transition: translate .6s cubic-bezier(.2, .7, .2, 1); }
     }
+    /* وضع الأداء الخفيف للأجهزة المحدودة */
+    html.low-power .particles, html.low-power #meteor-shower { display: none !important; }
+    html.low-power *, html.low-power *::before, html.low-power *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    html.low-power .gmsg, html.low-power .chips button, html.low-power .guard-form, html.low-power .g-drawer { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+    html.low-power .video-panel:before, html.low-power .vp-glow { display: none !important; }
+
     @media (prefers-reduced-motion: reduce) {
       .gtime, .gd-list button, .gmsg { animation: none !important; opacity: 1; transform: none; }
       .g-img { translate: none !important; }
@@ -1353,8 +1359,8 @@
 
     <section class="mp-sec" id="mpSec">
       <div class="mp-vbg" id="mpVbg" aria-hidden="true">
-        <video class="mp-v" id="mpVA" muted loop playsinline webkit-playsinline autoplay preload="auto" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
-        <video class="mp-v" id="mpVB" muted loop playsinline webkit-playsinline autoplay preload="auto" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+        <video class="mp-v" id="mpVA" muted loop playsinline webkit-playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+        <video class="mp-v" id="mpVB" muted loop playsinline webkit-playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
         <i class="mp-vshade"></i>
       </div>
       <div class="head">
@@ -6302,6 +6308,19 @@ var SKY_CONS=[["الدب الأكبر","Ursa Major",[[27,28],[28,29],[29,30],[30
       img.addEventListener('error', fallback, { once: true });
       if (img.complete && img.naturalWidth === 0) fallback();
     });
+  </script>
+  <script>
+    // لا نحمل كل المؤثرات الثقيلة على الأجهزة الضعيفة أو عند توفير البيانات.
+    (function () {
+      var low = navigator.hardwareConcurrency <= 4 || (navigator.deviceMemory && navigator.deviceMemory <= 4) || navigator.connection && navigator.connection.saveData;
+      if (low) document.documentElement.classList.add('low-power');
+      document.querySelectorAll('video[autoplay]').forEach(function (v) {
+        v.removeAttribute('autoplay');
+        v.preload = 'none';
+        v.loading = 'lazy';
+      });
+      document.querySelectorAll('audio[preload="auto"]').forEach(function (a) { a.preload = 'metadata'; });
+    })();
   </script>
   <script src="./vendor/gsap/gsap.min.js"></script>
   <script type="module" src="cake3d.js"></script>

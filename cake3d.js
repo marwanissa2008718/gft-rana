@@ -19,15 +19,15 @@ import * as THREE from './vendor/three/three.module.min.js';
     renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: true,
-      antialias: true,
-      powerPreference: 'high-performance'
+      antialias: !(navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4),
+      powerPreference: 'low-power'
     });
   } catch (error) {
     drawFallback(error);
     return;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.25;
