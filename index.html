@@ -2708,168 +2708,52 @@
     }
     window.addEventListener('resize', function() { if (document.documentElement.classList.contains('zen')) zenMove(true, true); });
 
-    window.DSYNC = null;   // المزامنة معطّلة. لتفعيلها: { url: 'رابط السيرفر', id: 'معرّف', secret: 'سرّ' }
-    // ===== المذكرات: كتاب 3D، كل صفحة بتتكتب فيها وبتتحفظ لوحدها في جهازها (localStorage) =====
-    // الصفحات بتزيد كل ما تضغط «صفحة جديدة»، ومفيش حاجة بتتمسح. «نسخة احتياطية» بتنزّل كل اللي كتبته كملف نصّي.
-    // + مزامنة مع موقع المذكرات المستقل (نفس الصفحات في الموقعين): كل صفحة ليها رقم وتوقيت آخر تعديل، والكلام بيتشفّر قبل ما يتبعت،
-    //   ولو النت وحش أو مفيش، الكتابة والحفظ بيفضلوا شغالين عادي والمزامنة بتتأجّل لحد ما النت يرجع.
-    var DKEY = 'gift_diary_v1', DSKEY = 'gift_diary_sync_v1', DMAX = 400, DLEN = 6000;
+    // ===== المذكرات: التخزين الأساسي على Cloudflare D1 عبر Pages Function =====
+    // لا يتم حفظ المذكرات في localStorage. لو انقطع الاتصال تظل البيانات في الذاكرة حتى تعود الشبكة.
+    var DIARY_API = '/api/diary', DMAX = 400, DLEN = 6000;
     var DIARY = { pages: [{ i: 'p0', d: '', t: '', u: 0, o: 0 }] }, bookI = 0, bookLeaves = [], dSaveT = 0, dStT = 0;
-    var DS = { since: 0, synced: {} }, dSyncing = false, dSyncT = 0, dRetryT = 0, dRetryN = 0, dKeyP = null, dPend = false, dBound = false;
+    var dSyncing = false, dSyncT = 0, dRetryT = 0, dRetryN = 0, dBound = false;
     function bk(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt) e.textContent = txt; return e; }
     function dRid() {
       var a = new Uint8Array(6), s = '', k;
       try { crypto.getRandomValues(a); } catch (e) { for (k = 0; k < 6; k++) a[k] = Math.floor(Math.random() * 256); }
-      for (k = 0; k < 6; k++) s += ('0' + a[k].toString(16)).slice(-2);
-      return 'n' + s;
+      for (k = 0; k < 6; k++) s += ('0' + a[k].toString(16)).slice(-2); return 'n' + s;
     }
-    function dNorm(arr) {   // أي صفحة قديمة من غير رقم بتاخد رقم ثابت من ترتيبها، علشان الجهازين يطلعوا بنفس الرقم
+    function dNorm(arr) {
       var seen = {}, out = [];
-      arr.slice(0, DMAX + 50).forEach(function(p, n) {
-        var q = {
-          i: p && typeof p.i === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(p.i) ? p.i : 'p' + n,
-          d: p && typeof p.d === 'string' ? p.d : '',
-          t: p && typeof p.t === 'string' ? p.t.slice(0, DLEN) : '',
-          u: p && isFinite(p.u) ? +p.u : 0,
-          o: p && isFinite(p.o) ? +p.o : n
-        };
-        if (seen[q.i]) q.i = dRid();
-        seen[q.i] = 1; out.push(q);
+      (Array.isArray(arr) ? arr : []).slice(0, DMAX).forEach(function(p, n) {
+        var q = { i: p && typeof p.i === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(p.i) ? p.i : 'p' + n,
+          d: p && typeof p.d === 'string' ? p.d.slice(0, 40) : '', t: p && typeof p.t === 'string' ? p.t.slice(0, DLEN) : '',
+          u: p && isFinite(p.u) ? +p.u : 0, o: p && isFinite(p.o) ? +p.o : n };
+        if (seen[q.i]) q.i = dRid(); seen[q.i] = 1; out.push(q);
       });
-      return out;
+      return out.length ? out : [{ i: 'p0', d: '', t: '', u: 0, o: 0 }];
     }
-    function dSort() {   // الصفحات اللي فيها كلام بترتيب كتابتها، والصفحات الفاضية في الآخر
-      var full = [], empty = [];
-      DIARY.pages.forEach(function(p) { (p.t.trim() ? full : empty).push(p); });
-      full.sort(function(a, b) { return (a.o - b.o) || (a.i < b.i ? -1 : a.i > b.i ? 1 : 0); });
-      DIARY.pages = full.concat(empty);
+    function dSort() {
+      var full = [], empty = []; DIARY.pages.forEach(function(p) { (p.t.trim() ? full : empty).push(p); });
+      full.sort(function(a, b) { return (a.o - b.o) || (a.i < b.i ? -1 : a.i > b.i ? 1 : 0); }); DIARY.pages = full.concat(empty);
       if (!DIARY.pages.length) DIARY.pages = [{ i: dRid(), d: '', t: '', u: 0, o: 0 }];
     }
+    function dStatus(msg, bad, keep) { var el = $('diaryStatus'); if (!el) return; el.textContent = msg; el.classList.toggle('bad', !!bad); clearTimeout(dStT); if (msg && !keep) dStT = setTimeout(function() { el.textContent = ''; el.classList.remove('bad'); }, 2600); }
     function dLoad() {
-      [DKEY, DKEY + '_b'].some(function(key) {
-        try {
-          var s = localStorage.getItem(key), o = s && JSON.parse(s);
-          if (o && Array.isArray(o.pages) && o.pages.length) { DIARY.pages = dNorm(o.pages); dSort(); return true; }
-        } catch (e) {}
-        return false;
-      });
-      try { var z = JSON.parse(localStorage.getItem(DSKEY) || 'null'); if (z && z.synced && typeof z.synced === 'object') DS = { since: +z.since || 0, synced: z.synced }; } catch (e) {}
-    }
-    function dStatus(msg, bad, keep) {
-      var el = $('diaryStatus'); if (!el) return;
-      el.textContent = msg; el.classList.toggle('bad', !!bad);
-      clearTimeout(dStT); if (msg && !keep) dStT = setTimeout(function() { el.textContent = ''; el.classList.remove('bad'); }, 2600);
+      return fetch(DIARY_API, { cache: 'no-store' }).then(function(r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); }).then(function(x) {
+        DIARY.pages = dNorm(x.pages); dSort(); dStatus('☁ تم تحميل المذكرات من السيرفر ✓'); return true;
+      }).catch(function() { dStatus('تعذّر الاتصال بالسيرفر مؤقتًا؛ سيتم الحفظ عند عودة الاتصال', true, true); return false; });
     }
     function dStore() {
-      try { var s = JSON.stringify(DIARY); localStorage.setItem(DKEY, s); localStorage.setItem(DKEY + '_b', s); return true; } catch (e) { return false; }
+      if (dSyncing) return Promise.resolve(false); dSyncing = true;
+      return fetch(DIARY_API, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pages: dNorm(DIARY.pages) }), cache: 'no-store' })
+        .then(function(r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); }).then(function() { dSyncing = false; dRetryN = 0; return true; })
+        .catch(function() { dSyncing = false; return false; });
     }
     function dSave() {
-      clearTimeout(dSaveT); dSaveT = 0;
-      if (dStore()) dStatus('✓ تم الحفظ');
-      else dStatus('تعذّر الحفظ في هذا المتصفح، نزّلي نسخة احتياطية من الزرار', true, true);
-      dSyncSoon(2500);
+      clearTimeout(dSaveT); dSaveT = 0; dStatus('جارِ الحفظ على السيرفر…', false, true);
+      dStore().then(function(ok) { if (ok) { dStatus('✓ تم الحفظ على السيرفر'); } else { dStatus('تعذّر الحفظ الآن؛ سيُعاد المحاولة تلقائيًا', true, true); clearTimeout(dRetryT); dRetryT = setTimeout(dSave, Math.min(300000, 5000 * Math.pow(2, dRetryN++))); } });
     }
     function dQueue() { clearTimeout(dSaveT); dSaveT = setTimeout(dSave, 450); }
-    function dFmt(iso) {
-      var d = iso ? new Date(iso) : new Date(); if (isNaN(d.getTime())) d = new Date();
-      try { return d.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); } catch (e) { return d.toDateString(); }
-    }
-
-    // ---------- المزامنة (تشفير AES-GCM قبل الإرسال، وبتبعت بس الصفحات اللي اتغيّرت) ----------
-    function dSSave() { try { localStorage.setItem(DSKEY, JSON.stringify(DS)); } catch (e) {} }
-    function b64e(buf) { var a = new Uint8Array(buf), s = '', k; for (k = 0; k < a.length; k += 8192) s += String.fromCharCode.apply(null, a.subarray(k, k + 8192)); return btoa(s); }
-    function b64d(s) { var b = atob(s), a = new Uint8Array(b.length), k; for (k = 0; k < b.length; k++) a[k] = b.charCodeAt(k); return a; }
-    function dKey() {
-      if (dKeyP) return dKeyP;
-      var enc = new TextEncoder();
-      dKeyP = crypto.subtle.importKey('raw', enc.encode(DSYNC.secret), 'PBKDF2', false, ['deriveKey']).then(function(m) {
-        return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: enc.encode('gift-diary-v1'), iterations: 120000, hash: 'SHA-256' }, m, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-      });
-      return dKeyP;
-    }
-    function dEnc(obj) {
-      var iv = crypto.getRandomValues(new Uint8Array(12));
-      return dKey().then(function(k) { return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, new TextEncoder().encode(JSON.stringify(obj))); })
-        .then(function(ct) { return b64e(iv) + '.' + b64e(ct); });
-    }
-    function dDec(s) {
-      var x = String(s).split('.');
-      return dKey().then(function(k) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(x[0]) }, k, b64d(x[1])); })
-        .then(function(pt) { return JSON.parse(new TextDecoder().decode(pt)); });
-    }
-    function dPost(body) {
-      var ac = window.AbortController ? new AbortController() : null, t = ac ? setTimeout(function() { ac.abort(); }, 15000) : 0;
-      return fetch(DSYNC.url, { method: 'POST', body: JSON.stringify(body), cache: 'no-store', signal: ac ? ac.signal : undefined }).then(function(r) {
-        clearTimeout(t); if (!r.ok) throw new Error('http ' + r.status); return r.json();
-      }, function(e) { clearTimeout(t); throw e; });
-    }
-    function dIsDirty(p) {
-      var s = DS.synced[p.i];
-      return s === undefined ? !!p.t.trim() : p.u > s;
-    }
-    function dPageById(id) { for (var k = 0; k < DIARY.pages.length; k++) if (DIARY.pages[k].i === id) return DIARY.pages[k]; return null; }
-    function dStash(old) {   // نسخة تانية من صفحة اتعدّلت في الجهازين: بنحتفظ بالأقدم كصفحة جديدة بدل ما نمسحها
-      if (!old || !old.t.trim() || DIARY.pages.length >= DMAX + 40) return;
-      var now = Date.now();
-      DIARY.pages.push({ i: dRid(), d: old.d || new Date(now).toISOString(), t: ('↩ نسخة تانية من الصفحة دي (اتكتبت من جهاز تاني):\n\n' + old.t).slice(0, DLEN), u: now, o: now });
-    }
-    function dMerge(rows) {   // بيرجّع true لو حاجة اتغيّرت عندنا
-      var changed = false;
-      return Promise.all((rows || []).map(function(r) {
-        return dDec(r.b).then(function(x) { return { p: String(r.p), u: +r.u || 0, o: isFinite(r.o) ? +r.o : 0, d: typeof x.d === 'string' ? x.d : '', t: typeof x.t === 'string' ? x.t.slice(0, DLEN) : '' }; }, function() { return null; });
-      })).then(function(list) {
-        list.forEach(function(r) {
-          if (!r) return;
-          var lp = dPageById(r.p);
-          if (!lp) {
-            if (DIARY.pages.length >= DMAX + 40) return;
-            DIARY.pages.push({ i: r.p, d: r.d, t: r.t, u: r.u, o: r.o }); DS.synced[r.p] = r.u; changed = true; return;
-          }
-          if (lp.t === r.t && lp.d === r.d) { lp.u = r.u; lp.o = r.o; DS.synced[r.p] = r.u; return; }   // نفس الكلام: مفيش حاجة تتعمل
-          var dirty = dIsDirty(lp);
-          if (!dirty) { lp.t = r.t; lp.d = r.d; lp.u = r.u; lp.o = r.o; DS.synced[r.p] = r.u; changed = true; return; }
-          if (lp.u > r.u) {   // اللي عندنا أحدث: نحتفظ بيه ونحفظ نسخة اللي جه
-            dStash({ d: r.d, t: r.t }); DS.synced[r.p] = r.u;   // شفنا نسخة السيرفر: المرة الجاية نبعت بتاعتنا فوقها
-          } else {   // اللي جه أحدث (أو نفس التوقيت): نبدّل ونحفظ نسختنا الأقدم
-            dStash(lp); lp.t = r.t; lp.d = r.d; lp.u = r.u; lp.o = r.o; DS.synced[r.p] = r.u;
-          }
-          changed = true;
-        });
-        return changed;
-      });
-    }
-    function dSyncSoon(ms) { if (!window.DSYNC) return; clearTimeout(dSyncT); dSyncT = setTimeout(function() { dSync(); }, ms || 800); }
-    function dSync() {
-      if (!window.DSYNC || dSyncing || !window.crypto || !crypto.subtle || !window.fetch) return Promise.resolve(false);
-      if (navigator.onLine === false) return Promise.resolve(false);
-      dSyncing = true;
-      var dirty = DIARY.pages.filter(dIsDirty).slice(0, 40), sent = {};
-      return Promise.all(dirty.map(function(p) {
-        sent[p.i] = p.u;
-        return dEnc({ d: p.d, t: p.t }).then(function(b) { return { p: p.i, u: p.u, o: p.o, v: DS.synced[p.i] || 0, b: b }; });   // v = آخر نسخة شفناها من السيرفر (علشان منكتبش فوق تعديل جه من الجهاز التاني)
-      })).then(function(rows) {
-        return dPost({ id: DSYNC.id, since: Math.max(0, DS.since - 60000), pages: rows });
-      }).then(function(res) {
-        var acc = Array.isArray(res.accepted) ? res.accepted : [];
-        acc.forEach(function(id) { if (sent[id] !== undefined) DS.synced[id] = sent[id]; });
-        var before = DIARY.pages.map(function(p) { return p.i; }).join(',');
-        return dMerge(res.rows).then(function(changed) {
-          dSort();
-          var structural = before !== DIARY.pages.map(function(p) { return p.i; }).join(',');
-          if (isFinite(res.rev)) DS.since = Math.max(DS.since, +res.rev);
-          dSSave(); dStore();
-          if (changed || structural) { if (bookLeaves.length) dRender(); dStatus('☁ اتحدّثت المذكرات من الموقع التاني ✓'); }
-          else if (acc.length) dStatus('☁ اتزامنت ✓');
-          dRetryN = 0; dSyncing = false;
-          if (DIARY.pages.some(dIsDirty)) dSyncSoon(1500);   // لسه فيه حاجة اتكتبت وإحنا بنزامن
-          return true;
-        });
-      }).catch(function() {
-        dSyncing = false;
-        if (DIARY.pages.some(dIsDirty)) { clearTimeout(dRetryT); dRetryT = setTimeout(dSync, Math.min(300000, 20000 * Math.pow(2, dRetryN++))); }
-        return false;
-      });
-    }
+    function dFmt(iso) { var d = iso ? new Date(iso) : new Date(); if (isNaN(d.getTime())) d = new Date(); try { return d.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); } catch (e) { return d.toDateString(); } }
+    function dSyncSoon(ms) { clearTimeout(dSyncT); dSyncT = setTimeout(function() { if (!document.hidden) dLoad(); }, ms || 800); }
+    function dSync() { return dLoad(); }
 
     // ---------- شكل الكتاب ----------
     function bookLeaf(front, cls) {
@@ -2956,9 +2840,9 @@
     function dClear() {
       if (!window.confirm('سيُحذف كل ما كُتب في المذكرات من هذا الجهاز نهائيًا، هل تريدين المتابعة؟')) return;
       clearTimeout(dSaveT); clearTimeout(dSyncT); clearTimeout(dRetryT);
-      try { localStorage.removeItem(DKEY); localStorage.removeItem(DKEY + '_b'); localStorage.removeItem(DSKEY); } catch (e) {}
-      DIARY = { pages: [{ i: 'p0', d: '', t: '', u: 0, o: 0 }] }; DS = { since: 0, synced: {} }; bookI = 0;
-      dBuild(); bookGo(0); dStatus('تم حذف المذكرات المحفوظة على هذا الجهاز');
+      fetch(DIARY_API, { method: 'DELETE', cache: 'no-store' }).catch(function() {});
+      DIARY = { pages: [{ i: 'p0', d: '', t: '', u: 0, o: 0 }] }; bookI = 0;
+      dBuild(); bookGo(0); dStatus('تم حذف المذكرات من السيرفر');
     }
     window.dClear = dClear;
     window.addEventListener('pagehide', function() { if (dSaveT) dSave(); });
@@ -2966,9 +2850,7 @@
     window.addEventListener('online', function() { dSyncSoon(500); });
     setInterval(function() { if (!document.hidden && navigator.onLine !== false) dSync(); }, 60000);
     (function() {
-      dLoad();
-      dBuild();
-      bookGo(0);
+      dLoad().then(function() { dBuild(); bookGo(0); });
       dSyncSoon(1500);
     })();
 

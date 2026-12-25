@@ -1,0 +1,7 @@
+name = "gft-rana"
+compatibility_date = "2026-12-24"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gft-rana-db"
+database_id = "2b43e1e7-5870-4835-9d10-da63a1294d26"
