@@ -3,3 +3,9 @@ CREATE TABLE IF NOT EXISTS diaries (
   pages TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS wishes (
+  wish_id TEXT PRIMARY KEY,
+  lit TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
