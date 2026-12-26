@@ -3780,7 +3780,7 @@
     })();
 
     // ===== سماء الأمنيات: ٦ نجمات مستخبّية، لما تنوّريها كلها بتتوصل وترسم قلب في السما، ونجوم أمنيات المستخدم =====
-    // أمنيات المستخدم بتتحفظ في جهازه كنجوم (localStorage). الأمنيات المخفية في ABD_WISHES تحت وتقدر تغيّرها.
+    // نصوص الأمنيات التي تكتبها تظل على هذا الجهاز للخصوصية؛ حالة إضاءة النجوم فقط تتزامن عبر السيرفر.
     (function() {
       var cv = $('wishCv'), form = $('wishForm'), inp = $('wishInput'), tip = $('lanTip'), note = $('wishNote'), acts = $('wishActions'), sendBtn = $('wishSend'), sent = $('wishSent'), msgBox = $('wishMsg'), copyBtn = $('wishCopy');
       if (!cv || !cv.getContext) return;
@@ -3863,7 +3863,62 @@
       }
 
       // ---------- الحفظ والاسترجاع ----------
-      function saveLit() { try { localStorage.setItem(LKEY, JSON.stringify(nodes.filter(function(n) { return n.lit; }).map(function(n) { return n.i; }))); } catch (e) {} }
+      var WISHES_API = '/api/wishes', wishesReady = false, wishesLoading = false, wishesSaving = false, wishesQueued = false, wishesTimer = 0, wishesRetry = 0;
+      function wishLitIndexes() { return nodes.filter(function(n) { return n.lit; }).map(function(n) { return n.i; }); }
+      function applyWishLit(items) {
+        var changed = false;
+        if (!Array.isArray(items)) return changed;
+        items.forEach(function(value) {
+          var i = Number(value);
+          if (Number.isInteger(i) && i >= 0 && i < nodes.length && !nodes[i].lit) { nodes[i].lit = true; nodes[i].litAt = -1e9; nLit++; changed = true; }
+        });
+        if (changed) {
+          arcs.forEach(function(a) { if (nodes[a.a].lit && nodes[a.b].lit) { a.on = true; a.st = -1e9; } });
+          if (nLit === NN) { done = true; doneAt = -1e9; celebrated = true; }
+          progressNote();
+        }
+        return changed;
+      }
+      function saveLitLocal() { try { localStorage.setItem(LKEY, JSON.stringify(wishLitIndexes())); } catch (e) {} }
+      function syncWishes() {
+        if (!wishesReady) { saveLitLocal(); return; }
+        if (wishesSaving) { wishesQueued = true; return; }
+        wishesSaving = true;
+        fetch(WISHES_API, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lit: wishLitIndexes() }), cache: 'no-store' })
+          .then(function(r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+          .then(function(data) {
+            wishesSaving = false; wishesRetry = 0;
+            applyWishLit(data.lit);
+            try { localStorage.removeItem(LKEY); } catch (e) {}
+            if (wishesQueued) { wishesQueued = false; syncWishes(); }
+          })
+          .catch(function() {
+            wishesSaving = false; saveLitLocal(); wishesQueued = false;
+            clearTimeout(wishesTimer); wishesTimer = setTimeout(syncWishes, Math.min(300000, 5000 * Math.pow(2, wishesRetry++)));
+          });
+      }
+      function saveLit() {
+        if (!wishesReady) { saveLitLocal(); return; }
+        clearTimeout(wishesTimer); wishesTimer = setTimeout(syncWishes, 250);
+      }
+      function loadWishState() {
+        if (wishesLoading) return;
+        wishesLoading = true;
+        fetch(WISHES_API, { cache: 'no-store' })
+          .then(function(r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+          .then(function(data) {
+            wishesLoading = false; wishesReady = true;
+            var remote = Array.isArray(data.lit) ? data.lit.map(Number).filter(function(i) { return Number.isInteger(i) && i >= 0 && i < nodes.length; }) : [];
+            applyWishLit(remote);
+            var serverHasAllLocal = wishLitIndexes().every(function(i) { return remote.indexOf(i) !== -1; });
+            if (serverHasAllLocal) { try { localStorage.removeItem(LKEY); } catch (e) {} }
+            else syncWishes();
+          })
+          .catch(function() {
+            wishesLoading = false;
+            clearTimeout(wishesTimer); wishesTimer = setTimeout(loadWishState, Math.min(300000, 5000 * Math.pow(2, wishesRetry++)));
+          });
+      }
       function save() {
         try { localStorage.setItem(KEY, JSON.stringify(wstars.slice(-MAXS).map(function(s) { return { t: s.t, x: +s.x.toFixed(3), y: +s.y.toFixed(3), ph: +s.ph.toFixed(2) }; }))); } catch (e) {}
       }
@@ -3889,6 +3944,9 @@
       }
       if (lastWish) { acts.hidden = false; }
       progressNote();
+      loadWishState();
+      window.addEventListener('online', loadWishState);
+      document.addEventListener('visibilitychange', function() { if (!document.hidden) loadWishState(); });
       size(); window.addEventListener('resize', size); if (window.ResizeObserver) new ResizeObserver(size).observe(cv);
 
       // ---------- صوت ----------
@@ -4109,7 +4167,7 @@
       }
       var clearWish = document.getElementById('wishClear');
       if (clearWish) clearWish.addEventListener('click', function() {
-        if (!window.confirm('سيُحذف كل ما حفظتِه من أمنيات على هذا الجهاز، هل تريدين المتابعة؟')) return;
+        if (!window.confirm('سيُحذف ما كتبتيه من أمنيات على هذا الجهاز فقط، وسيبقى تقدم النجوم المشترك كما هو. هل تريدين المتابعة؟')) return;
         try { localStorage.removeItem(KEY); localStorage.removeItem(LKEY); } catch (e) {}
         window.location.reload();
       });
