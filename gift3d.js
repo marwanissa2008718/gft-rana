@@ -246,8 +246,8 @@ import { GLTFLoader } from './vendor/three/GLTFLoader.js';
   let isDragging = false;
   let previousMouseX = 0;
   let dragDistance = 0;
-  let targetRotationY = 0.12;
-  let currentRotationY = 0.12;
+  let targetRotationY = 0.45;
+  let currentRotationY = 0.45;
   let pressStartTime = 0;
 
   canvas.addEventListener('pointerdown', (e) => {
